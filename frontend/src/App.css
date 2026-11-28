@@ -1,0 +1,98 @@
+#root {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  margin: 0;
+  border: 0;
+  text-align: left;
+}
+
+.welcome-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  box-sizing: border-box;
+  color: #17241d;
+  background:
+    radial-gradient(ellipse at 82% 18%, rgba(216, 175, 111, 0.3), transparent 34%),
+    linear-gradient(135deg, #f8f6ee 0%, #e8eee4 100%);
+  font-family: var(--sans);
+}
+
+.welcome-card {
+  width: min(100%, 660px);
+  padding: clamp(32px, 7vw, 72px);
+  border: 1px solid rgba(61, 82, 65, 0.12);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 24px 80px rgba(34, 52, 39, 0.1);
+}
+
+.brand-mark {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 15px;
+  color: #fff;
+  background: #355d43;
+  font-size: 24px;
+  font-weight: 750;
+}
+
+.eyebrow {
+  margin: 28px 0 10px;
+  color: #5a725e;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+}
+
+.welcome-card h1 {
+  max-width: 520px;
+  margin: 0;
+  color: #17241d;
+  font-size: clamp(40px, 7vw, 64px);
+  font-weight: 650;
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+}
+
+.welcome-copy {
+  max-width: 480px;
+  margin: 20px 0 32px;
+  color: #647168;
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+.primary-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 20px;
+  border-radius: 12px;
+  color: #fff;
+  background: #355d43;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.primary-link:hover {
+  transform: translateY(-2px);
+  background: #294a35;
+}
+
+.primary-link:focus-visible {
+  outline: 3px solid #d5a35b;
+  outline-offset: 3px;
+}
+
+@media (max-width: 520px) {
+  .welcome-page {
+    padding: 18px;
+  }
+}
