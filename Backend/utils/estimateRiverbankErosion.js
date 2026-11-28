@@ -10,8 +10,8 @@ const lowRateThreshold = 10;
 const highRateThreshold = 20;
 const daysPerYear = 365.25;
 const dayMilliseconds = 24 * 60 * 60 * 1000;
-const catalogRequestAttempts = 3;
-const catalogRetryDelayMs = 250;
+const catalogRequestAttempts = 5;
+const catalogRetryDelayMs = 500;
 const retryableNetworkErrorCodes = new Set([
   'ECONNRESET',
   'ECONNREFUSED',
@@ -36,7 +36,28 @@ function waitForCatalogRetry(attempt) {
   return new Promise((resolve) => setTimeout(resolve, catalogRetryDelayMs * 2 ** attempt));
 }
 
-async function fetchWithRetry(url, options, fetchImplementation = fetch) {
+async function retryTransientNetworkOperation(operation) {
+  for (let attempt = 0; attempt < catalogRequestAttempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!isRetryableNetworkError(error) || attempt === catalogRequestAttempts - 1) {
+        throw error;
+      }
+
+      await waitForCatalogRetry(attempt);
+    }
+  }
+
+  throw new Error('Sentinel-2 imagery request failed after all retry attempts.');
+}
+
+async function fetchWithRetry(
+  url,
+  options,
+  fetchImplementation = fetch,
+  readResponse = (response) => response
+) {
   for (let attempt = 0; attempt < catalogRequestAttempts; attempt += 1) {
     let response;
 
@@ -57,12 +78,21 @@ async function fetchWithRetry(url, options, fetchImplementation = fetch) {
     const shouldRetry = response.status === 408 ||
       response.status === 429 ||
       response.status >= 500;
-    if (!shouldRetry || attempt === catalogRequestAttempts - 1) {
-      return response;
+    if (shouldRetry && attempt < catalogRequestAttempts - 1) {
+      await response.body?.cancel();
+      await waitForCatalogRetry(attempt);
+      continue;
     }
 
-    await response.body?.cancel();
-    await waitForCatalogRetry(attempt);
+    try {
+      return await readResponse(response);
+    } catch (error) {
+      if (!isRetryableNetworkError(error) || attempt === catalogRequestAttempts - 1) {
+        throw error;
+      }
+
+      await waitForCatalogRetry(attempt);
+    }
   }
 
   throw new Error('Sentinel-2 catalog request failed after all retry attempts.');
@@ -114,7 +144,7 @@ function createDateWindows(now = new Date()) {
 }
 
 async function findScene(longitude, latitude, window) {
-  const response = await fetchWithRetry(stacSearchUrl, {
+  const result = await fetchWithRetry(stacSearchUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -125,13 +155,18 @@ async function findScene(longitude, latitude, window) {
       query: { 'eo:cloud_cover': { lt: 40 } },
       sortby: [{ field: 'properties.eo:cloud_cover', direction: 'asc' }],
     }),
+  }, fetch, async (response) => {
+    if (!response.ok) {
+      return { ok: false, status: response.status };
+    }
+    return { ok: true, data: await response.json() };
   });
 
-  if (!response.ok) {
-    throw new Error(`Sentinel-2 catalog request failed (${response.status}).`);
+  if (!result.ok) {
+    throw new Error(`Sentinel-2 catalog request failed (${result.status}).`);
   }
 
-  const items = (await response.json()).features || [];
+  const items = result.data.features || [];
   const scene = items
     .filter((item) =>
       geometryContainsPoint(item.geometry, longitude, latitude) &&
@@ -269,55 +304,57 @@ function combineErosionAndProximityRisk(erosionRateLevel, proximityLevel) {
 }
 
 async function readWaterMask(scene, longitude, latitude, grid) {
-  const epsg = scene.properties['proj:epsg'];
-  const [projectedX, projectedY] = proj4('EPSG:4326', `EPSG:${epsg}`, [longitude, latitude]);
-  const [greenTiff, nirTiff, sclTiff] = await Promise.all(
-    ['green', 'nir', 'scl'].map((band) =>
-      fromUrl(scene.assets[band].href, {}, AbortSignal.timeout(30000))
-    )
-  );
-  const [greenImage, nirImage, sclImage] = await Promise.all([
-    greenTiff.getImage(),
-    nirTiff.getImage(),
-    sclTiff.getImage(),
-  ]);
-  const greenWindow = getRasterWindow(greenImage, grid, pixelSizeMeters);
-  const nirWindow = getRasterWindow(nirImage, grid, pixelSizeMeters);
-  const sclWindow = getRasterWindow(sclImage, grid, pixelSizeMeters * 2);
+  return retryTransientNetworkOperation(async () => {
+    const epsg = scene.properties['proj:epsg'];
+    const [projectedX, projectedY] = proj4('EPSG:4326', `EPSG:${epsg}`, [longitude, latitude]);
+    const [greenTiff, nirTiff, sclTiff] = await Promise.all(
+      ['green', 'nir', 'scl'].map((band) =>
+        fromUrl(scene.assets[band].href, {}, AbortSignal.timeout(30000))
+      )
+    );
+    const [greenImage, nirImage, sclImage] = await Promise.all([
+      greenTiff.getImage(),
+      nirTiff.getImage(),
+      sclTiff.getImage(),
+    ]);
+    const greenWindow = getRasterWindow(greenImage, grid, pixelSizeMeters);
+    const nirWindow = getRasterWindow(nirImage, grid, pixelSizeMeters);
+    const sclWindow = getRasterWindow(sclImage, grid, pixelSizeMeters * 2);
 
-  if (!greenWindow || !nirWindow || !sclWindow) {
-    const error = new Error('Sentinel-2 imagery does not cover the riverbank analysis window.');
-    error.statusCode = 422;
-    throw error;
-  }
-
-  const [greenRasters, nirRasters, sclRasters] = await Promise.all([
-    greenImage.readRasters({ window: greenWindow }),
-    nirImage.readRasters({ window: nirWindow }),
-    sclImage.readRasters({ window: sclWindow }),
-  ]);
-  const water = new Uint8Array(grid.width * grid.height);
-  const valid = new Uint8Array(grid.width * grid.height);
-
-  for (let row = 0; row < grid.height; row += 1) {
-    for (let column = 0; column < grid.width; column += 1) {
-      const index = row * grid.width + column;
-      const x = grid.left + (column + 0.5) * pixelSizeMeters;
-      const y = grid.top - (row + 0.5) * pixelSizeMeters;
-      const green = sampleRaster(greenImage, greenRasters[0], greenWindow, x, y);
-      const nir = sampleRaster(nirImage, nirRasters[0], nirWindow, x, y);
-      const scl = sampleRaster(sclImage, sclRasters[0], sclWindow, x, y);
-      if (green === null || nir === null || scl === null ||
-          ![4, 5, 6].includes(scl) || green + nir <= 0) {
-        continue;
-      }
-
-      valid[index] = 1;
-      water[index] = (green - nir) / (green + nir) > 0.05 ? 1 : 0;
+    if (!greenWindow || !nirWindow || !sclWindow) {
+      const error = new Error('Sentinel-2 imagery does not cover the riverbank analysis window.');
+      error.statusCode = 422;
+      throw error;
     }
-  }
 
-  return { water, valid };
+    const [greenRasters, nirRasters, sclRasters] = await Promise.all([
+      greenImage.readRasters({ window: greenWindow }),
+      nirImage.readRasters({ window: nirWindow }),
+      sclImage.readRasters({ window: sclWindow }),
+    ]);
+    const water = new Uint8Array(grid.width * grid.height);
+    const valid = new Uint8Array(grid.width * grid.height);
+
+    for (let row = 0; row < grid.height; row += 1) {
+      for (let column = 0; column < grid.width; column += 1) {
+        const index = row * grid.width + column;
+        const x = grid.left + (column + 0.5) * pixelSizeMeters;
+        const y = grid.top - (row + 0.5) * pixelSizeMeters;
+        const green = sampleRaster(greenImage, greenRasters[0], greenWindow, x, y);
+        const nir = sampleRaster(nirImage, nirRasters[0], nirWindow, x, y);
+        const scl = sampleRaster(sclImage, sclRasters[0], sclWindow, x, y);
+        if (green === null || nir === null || scl === null ||
+            ![4, 5, 6].includes(scl) || green + nir <= 0) {
+          continue;
+        }
+
+        valid[index] = 1;
+        water[index] = (green - nir) / (green + nir) > 0.05 ? 1 : 0;
+      }
+    }
+
+    return { water, valid };
+  });
 }
 
 function measureBanklineChange(baseline, recent, grid, baselineDate, recentDate) {
@@ -433,4 +470,5 @@ module.exports = {
   measureBanklineChange,
   projectRainfallAdjustedErosionRate,
   projectRainfallAdjustedErosionByDay,
+  retryTransientNetworkOperation,
 };

@@ -7,6 +7,7 @@ const {
   measureBanklineChange,
   projectRainfallAdjustedErosionByDay,
   projectRainfallAdjustedErosionRate,
+  retryTransientNetworkOperation,
 } = require('../utils/estimateRiverbankErosion');
 
 test('retries a transient catalog network reset and succeeds', async () => {
@@ -24,6 +25,65 @@ test('retries a transient catalog network reset and succeeds', async () => {
 
   assert.equal(attempts, 2);
   assert.equal(response.status, 200);
+});
+
+test('retries a catalog connection timeout and succeeds', async () => {
+  let attempts = 0;
+  const response = await fetchWithRetry('https://catalog.example/search', {}, async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      const error = new TypeError('fetch failed');
+      error.cause = { code: 'UND_ERR_CONNECT_TIMEOUT' };
+      throw error;
+    }
+
+    return { status: 200 };
+  });
+
+  assert.equal(attempts, 2);
+  assert.equal(response.status, 200);
+});
+
+test('retries a transient socket reset while reading the catalog response body', async () => {
+  let attempts = 0;
+  const result = await fetchWithRetry(
+    'https://catalog.example/search',
+    {},
+    async () => {
+      attempts += 1;
+      return {
+        ok: true,
+        json: async () => {
+          if (attempts === 1) {
+            const error = new TypeError('fetch failed');
+            error.cause = { code: 'UND_ERR_SOCKET' };
+            throw error;
+          }
+          return { features: [] };
+        },
+      };
+    },
+    async (response) => ({ ok: true, data: await response.json() })
+  );
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(result, { ok: true, data: { features: [] } });
+});
+
+test('retries transient socket failures while loading satellite imagery', async () => {
+  let attempts = 0;
+  const result = await retryTransientNetworkOperation(async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      const error = new TypeError('fetch failed');
+      error.cause = { code: 'UND_ERR_SOCKET' };
+      throw error;
+    }
+    return 'imagery loaded';
+  });
+
+  assert.equal(attempts, 2);
+  assert.equal(result, 'imagery loaded');
 });
 
 test('does not retry a non-transient catalog response', async () => {

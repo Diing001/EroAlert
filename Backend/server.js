@@ -3,6 +3,7 @@ const cors = require('cors');
 const express = require('express');
 const mongoose = require('mongoose');
 const weatherRoutes = require('./routes/weatherRoutes');
+const alertsRoutes = require('./routes/alerts');
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -15,6 +16,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use('/api/weather', weatherRoutes);
+app.use('/api/alerts', alertsRoutes);
 
 app.get('/', (req, res) => {
   res.json({ message: 'EroAlert API is running' });

@@ -1,6 +1,7 @@
 const {
   combineErosionAndProximityRisk,
   estimateRiverbankErosion,
+  fetchWithRetry,
   projectRainfallAdjustedErosionByDay,
   projectRainfallAdjustedErosionRate,
 } = require('../utils/estimateRiverbankErosion');
@@ -27,7 +28,7 @@ async function fetchSeasonalForecast() {
   url.searchParams.set('forecast_days', String(forecastDays));
   url.searchParams.set('timezone', 'Africa/Nairobi');
 
-  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  const response = await fetchWithRetry(url, {});
   if (!response.ok) {
     throw new Error(`Seasonal forecast request failed (${response.status}).`);
   }
@@ -65,7 +66,7 @@ async function fetchHistoricalRainfallClimatology(forecast) {
   archiveUrl.searchParams.set('models', 'era5');
   archiveUrl.searchParams.set('timezone', 'Africa/Nairobi');
 
-  const response = await fetch(archiveUrl, { signal: AbortSignal.timeout(20000) });
+  const response = await fetchWithRetry(archiveUrl, {});
   if (!response.ok) {
     throw new Error(`Historical rainfall request failed (${response.status}).`);
   }

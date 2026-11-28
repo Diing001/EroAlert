@@ -350,7 +350,7 @@ function RiskMap() {
                             <div className="risk-map-popup">
                                 <strong>Your selected location</strong>
                                 <p>
-                                    Rainfall-adjusted 90-day risk: {locationRiskData?.forecastedErosion?.riskLevel ||
+                                    Rainfall-adjusted 90-day riverbank erosion risk: {locationRiskData?.forecastedErosion?.riskLevel ||
                                         (isLocationRiskLoading ? 'Checking…' : 'Unavailable')}
                                 </p>
                                 {locationRiskData && (
@@ -390,7 +390,10 @@ function RiskMap() {
                                 )}
                                 {locationRiskData && <p>{locationRiskData.guidance}</p>}
                                 {locationRiskData && <p>{locationRiskData.advisory}</p>}
-                                <p>Weather-based erosion risk for {selectedForecastDate || 'selected day'}: {forecastErosionRisk?.level || 'Unavailable'}</p>
+                                <p>
+                                    Weather-based erosion risk for {selectedForecastDate || 'selected day'}:{' '}
+                                    {forecastErosionRisk?.level || 'Unavailable'}
+                                </p>
                                 {forecastErosionRisk && (
                                     <>
                                         <p>Expected rainfall: {forecastErosionRisk.precipitationMm.toFixed(1)} mm / 24 hours</p>
@@ -556,7 +559,7 @@ function RiskMap() {
                     </div>
                 )}
                 <div className="risk-threshold-note">
-                    Low: &lt;20 mm · Medium: 20–50 mm · High: &gt;50 mm per 24 hours
+                    Rain: Low &lt;20 mm · Medium 20–50 mm · High &gt;50 mm per 24 hours
                 </div>
                 {riverError && (
                     <div className="risk-alert" role="alert">
@@ -568,7 +571,7 @@ function RiskMap() {
                 aria-label="Risk level legend"
                 className="risk-map-panel risk-map-legend"
             >
-                <strong className="risk-panel-title">Forecast risk levels</strong>
+                <strong className="risk-panel-title">Rainfall-driven risk levels</strong>
                 {Object.keys(colors).map((level) => (
                     <div className="risk-legend-row" key={level}>
                         <span
